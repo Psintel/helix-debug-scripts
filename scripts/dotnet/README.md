@@ -29,7 +29,9 @@ run it**, because Helix sends `cwd = the directory you launched hx from` to the 
 cd ~/src/MySolution                      
 hx-dotnet-debug.sh src/MyApp             # project dir, .csproj file, or nothing
 hx                                       # open Helix from the same directory
-
+```
+<strong> Don't forget about "workspace-trust" </strong>
+```bash
 # in Helix:
 # *Don't forget about "workspace-trust"*
 #   Space G b     toggle breakpoint on the current line
