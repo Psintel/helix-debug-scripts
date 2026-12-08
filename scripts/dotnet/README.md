@@ -33,7 +33,6 @@ hx                                       # open Helix from the same directory
 <strong> Don't forget about "workspace-trust" </strong>
 ```bash
 # in Helix:
-# *Don't forget about "workspace-trust"*
 #   Space G b     toggle breakpoint on the current line
 #   Space G l     pick "launch"
 ```
