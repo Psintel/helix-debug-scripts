@@ -28,9 +28,10 @@ install -Dm755 hx-rust-debug.sh ~/.local/bin/hx-rust-debug.sh
 cd ~/src/my-workspace
 hx-rust-debug.sh                  # add -p <crate> / -b <bin> to narrow down
 hx                                # same directory
-
+```
+<strong> Don't forget about "workspace-trust" </strong>
+```bash
 # in Helix:
-# *Don't forget about "workspace-trust"*
 #   Space G b     toggle breakpoint
 #   Space G l     pick "launch ws-app" (or its " (terminal)" variant)
 ```
