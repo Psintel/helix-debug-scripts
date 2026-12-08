@@ -30,6 +30,7 @@ hx-rust-debug.sh                  # add -p <crate> / -b <bin> to narrow down
 hx                                # same directory
 
 # in Helix:
+# *Don't forget about "workspace-trust"*
 #   Space G b     toggle breakpoint
 #   Space G l     pick "launch ws-app" (or its " (terminal)" variant)
 ```
@@ -54,7 +55,9 @@ the script walks up to the nearest `Cargo.toml`, like cargo itself).
 | `--features <f1,f2>` | Passed to `cargo build`. |
 | `--target <triple>` | Cross-compile target; the output path under `target/<triple>/…` is resolved automatically. |
 | `--cargo-arg <arg>` | Any other argument passed to `cargo build` verbatim. Repeatable. |
-| `--run-args "<args>"` | Arguments for your program inside every generated template. |
+| `--run-args "<args>"` | Arguments for your program baked into every generated template. |
+| `--ask-args` | Also emit a `launch <bin> (ask args)` template that asks for the argument string on each run. |
+| `--global` | Write the block to `~/.config/helix/languages.toml` with **absolute** program paths — works from any working directory. |
 | `--env K=V` | Environment variable for the debug session. Repeatable. |
 | `--no-build` | Don't build; only (re)write `.helix/languages.toml`. |
 | `--no-runin` | Don't emit the `(terminal)` templates (default `runInTerminal` ones). |
@@ -68,6 +71,7 @@ hx-rust-debug.sh -p ws-app                       # one crate
 hx-rust-debug.sh -b ws                           # one bin
 hx-rust-debug.sh --release                       # release profile
 hx-rust-debug.sh --run-args "--serve 8080" --env RUST_LOG=debug
+hx-rust-debug.sh --ask-args                # adds a "launch <bin> (ask args)" template
 CARGO_TARGET_DIR=/tmp/t hx-rust-debug.sh         # custom target dir is respected
 hx-rust-debug.sh --target x86_64-unknown-linux-musl
 ```

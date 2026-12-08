@@ -15,6 +15,8 @@ RUN_ARGS=""
 ENVS=()
 NO_BUILD=0
 NO_RUNIN=0
+ASK_ARGS=0
+GLOBAL_CFG=0
 START_DIR="$PWD"
 
 while (($#)); do
@@ -37,6 +39,8 @@ while (($#)); do
     --env=*)      ENVS+=("${1#--env=}"); shift ;;
     --no-build)   NO_BUILD=1; shift ;;
     --no-runin)   NO_RUNIN=1; shift ;;
+    --ask-args)   ASK_ARGS=1; shift ;;
+    --global)     GLOBAL_CFG=1; shift ;;
     -h|--help)    awk 'NR>1 && /^#/ {sub(/^# ?/, ""); print; next} NR>1 && !/^#/ {exit}' "$0"; exit 0 ;;
     -*)           die "unknown flag: $1" ;;
     *)            [[ -z "$PROJECT_ARG" ]] || die "unexpected argument: $1"
@@ -47,11 +51,14 @@ done
 command -v cargo  >/dev/null || die "cargo not found in PATH (install rustup or 'pacman -S rust')"
 command -v python3 >/dev/null || die "python3 not found (needed to edit TOML)"
 
+# Find the debug adapter binary. Arch ships lldb-dap; Debian/Ubuntu ship
+# versioned names like lldb-dap-19, and old LLVM used lldb-vscode.
 find_adapter() {
   local c
   for c in lldb-dap lldb-vscode; do
     command -v "$c" >/dev/null 2>&1 && { printf '%s' "$c"; return 0; }
   done
+  # versioned fallbacks, newest first
   for c in $(ls /usr/bin/lldb-dap-* /usr/bin/lldb-vscode-* 2>/dev/null | sort -t- -k3 -n -r); do
     printf '%s' "$(basename "$c")"; return 0
   done
@@ -186,20 +193,30 @@ MISSING="$(printf '%s\n' "$RESOLVED_TAB" | awk -F'\t' '$3=="" {print $2}' | past
 [[ -z "$MISSING" ]] || die "no executable found for: $MISSING (did the build succeed? is --profile/--target right?)"
 
 # ---------- 5. Write .helix/languages.toml ----------
-HELIX_DIR="$START_DIR/.helix"
+if ((GLOBAL_CFG)); then
+  HELIX_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/helix"
+else
+  HELIX_DIR="$START_DIR/.helix"
+fi
 LANG_TOML="$HELIX_DIR/languages.toml"
 mkdir -p "$HELIX_DIR"
 
 # relative paths for the TOML (done in bash to keep the python part simple)
-RESOLVED_REL_TAB="$(
-printf '%s\n' "$RESOLVED_TAB" | while IFS=$'\t' read -r pkgname binname path; do
-  printf '%s\t%s\t%s\n' "$pkgname" "$binname" "$(rel_from "$path" "$START_DIR")"
-done
-)"
+if ((GLOBAL_CFG)); then
+  # Global config: Helix reads it from any CWD, but relative program paths are
+  # resolved against that CWD — absolute paths are the only sane choice here.
+  RESOLVED_REL_TAB="$RESOLVED_TAB"
+else
+  RESOLVED_REL_TAB="$(
+  printf '%s\n' "$RESOLVED_TAB" | while IFS=$'\t' read -r pkgname binname path; do
+    printf '%s\t%s\t%s\n' "$pkgname" "$binname" "$(rel_from "$path" "$START_DIR")"
+  done
+  )"
+fi
 FIRST_BIN_REL="$(printf '%s\n' "$RESOLVED_REL_TAB" | head -1 | cut -f3)"
 
 RESOLVED_REL_TAB="$RESOLVED_REL_TAB" FIRST_BIN_REL="$FIRST_BIN_REL" RUN_ARGS="$RUN_ARGS" \
-LANG_TOML="$LANG_TOML" NO_RUNIN="$NO_RUNIN" ADAPTER_BIN="$ADAPTER_BIN" \
+LANG_TOML="$LANG_TOML" NO_RUNIN="$NO_RUNIN" ADAPTER_BIN="$ADAPTER_BIN" ASK_ARGS="$ASK_ARGS" \
 HX_ENVS="$(IFS=$'\n'; printf '%s' "${ENVS[*]-}")" python3 - <<'PYEOF'
 import json, os, re, shlex, sys
 
@@ -207,6 +224,7 @@ lang_toml = os.environ["LANG_TOML"]
 first_rel = os.environ["FIRST_BIN_REL"]
 run_args = shlex.split(os.environ.get("RUN_ARGS", ""))
 no_runin = os.environ.get("NO_RUNIN") == "1"
+ask_args = os.environ.get("ASK_ARGS") == "1"
 
 envs = {}
 for line in filter(None, os.environ.get("HX_ENVS", "").splitlines()):
@@ -224,9 +242,21 @@ for line in filter(None, os.environ.get("RESOLVED_REL_TAB", "").splitlines()):
 def toml_str(s):
     return json.dumps(s, ensure_ascii=False)
 
-def args_line(program, with_runin):
+def args_line(program, with_runin, ask=False):
     parts = [f'type = "lldb"', f'program = {toml_str(program)}']
-    if run_args:
+    if ask:
+        # Helix substitutes the prompted string for {0} BEFORE the JSON reaches
+        # lldb-dap, and lldb then splits it like an interactive console line:
+        #   --serve 8080 "a b"   ->  ["--serve", "8080", "a b"]
+        # Do NOT wrap {0} in quotes here — that would glue everything into a
+        # single argument. `set --` before the setting name keeps a value that
+        # starts with a dash from being parsed as a flag of `settings`.
+        parts.append(
+            'initCommands = [' + toml_str('settings set -- target.run-args {0}') + ']'
+        )
+    # In the "ask args" template the prompted string IS the argument list, so
+    # baked --run-args would be shadowed by lldb's `target.run-args` anyway.
+    if run_args and not ask:
         parts.append("args = [" + ", ".join(toml_str(a) for a in run_args) + "]")
     if envs:
         parts.append("env = [" + ", ".join(toml_str(f"{k}={v}") for k, v in envs.items()) + "]")
@@ -240,6 +270,12 @@ for pkg, binname, rel in rows:
     t = f'name = {toml_str(name)}\nrequest = "launch"\nargs = {args_line(rel, False)}\n'
     if not no_runin:
         t += f'\n[[language.debugger.templates]]\nname = {toml_str(name + " (terminal)")}\nrequest = "launch"\nargs = {args_line(rel, True)}\n'
+    if ask_args:
+        t += (
+            f'\n[[language.debugger.templates]]\nname = {toml_str(name + " (ask args)")}\n'
+            f'request = "launch"\ncompletion = ["Program arguments (empty = none)"]\n'
+            f'args = {args_line(rel, False, ask=True)}\n'
+        )
     templates.append(t)
 
 body = "\n".join(
@@ -290,7 +326,26 @@ print(f"first={first_rel}")
 PYEOF
 
 note ""
-note "done. In Helix:"
-note "  1) open $START_DIR  (cd $START_DIR && hx)"
+if ((GLOBAL_CFG)); then
+  note "done. In Helix (from any directory):"
+  note "  1) hx   (templates are now in $LANG_TOML, absolute program paths)"
+else
+  note "done. In Helix:"
+  note "  1) open $START_DIR  (cd $START_DIR && hx)"
+fi
 note "  2) Space G b — toggle a breakpoint, Space G l -> pick a 'launch ...' template"
 note "  3) program output shows in the status line and in :log-open"
+
+# Helix validates the global and the workspace languages.toml as ONE config: a schema
+# error in either disables both, silently (unless you notice the startup warning).
+# Ask Helix itself whether it can parse them.
+if command -v hx >/dev/null 2>&1; then
+  hx_err="$( (cd "${PROJ_DIR:-$START_DIR}" && hx --health languages 2>&1 >/dev/null) | grep -a -i 'parsing\|missing field\|expected' || true)"
+  if [[ -n "$hx_err" ]]; then
+    warn "Helix cannot parse your language config — it will fall back to the STOCK config"
+    warn "and you will see the built-in 'binary' template instead of these templates:"
+    printf '%s\n' "$hx_err" | sed 's/^/         /' >&2
+    warn "Check $LANG_TOML and ${XDG_CONFIG_HOME:-$HOME/.config}/helix/languages.toml"
+    warn "(run dev/check-helix-config.sh for a full report)"
+  fi
+fi
