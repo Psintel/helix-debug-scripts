@@ -31,7 +31,3 @@ mkdir -p ~/.local/share/helix-debug
 cp -r scripts dev hx-debug ~/.local/share/helix-debug/
 ln -s ~/.local/share/helix-debug/hx-debug ~/.local/bin/hx-debug
 ```
-
-Then: `hx-debug rust` / `hx-debug dotnet` in a project directory, open `hx`, `Space G l`.
-
-The original `helix-rust/` and `helix-dotnet/` folders in this workspace are kept as-is
